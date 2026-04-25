@@ -1,75 +1,83 @@
-# The Energy Negotiator: Orchestrating Private Assets for Neighborhood Grid Harmony
+# Berlin Battery Hackathon — Problem 2
+# Algorithmic Trading for Battery and Hybrid Parks
 
-**"The Energy Negotiator"** is a decentralized, risk-aware optimization framework built with **GAMSPY**. It solves the "Duck Curve" challenge at the neighborhood level by coordinating independent energy agents—without compromising their privacy—to ensure local transformer stability and grid harmony.
-
----
-
-## 1. Project Vision: Solving the Duck Curve
-Modern power grids face a fundamental mismatch between midday solar generation peaks and evening demand cycles. At the neighborhood level, when individual households optimize their batteries selfishly, they create synchronized power peaks that strain local infrastructure.
-
-This project implements a **Virtual Power Plant (VPP)** logic that acts as a "Market Negotiator," using shadow price signals to harmonize the behavior of diverse residents into a single, balanced community resource.
+A two-stage stochastic optimization framework for jointly trading a **50 kW solar generator + 100 kWh battery** on the German Day-Ahead (DA) and Intraday (ID) electricity markets.
 
 ---
 
-## 2. The Neighborhood Personas
-The system coordinates three distinct "Characters," each with unique economic motives and technical constraints:
+## The Problem
 
-| Persona | Asset | Capacity | Power Max | Risk Weight ($\beta$) | Role |
-| :--- | :--- | :--- | :--- | :--- | :--- |
-| **Baker (Solar)** | Solar + BESS | 2.0 kWh | 1.0 kW | 0.1 | The midday energy provider |
-| **Family (Tesla)** | Powerwall | 5.0 kWh | 2.5 kW | 0.7 | The risk-averse consumer |
-| **School (Battery)** | Industrial BESS | 20.0 kWh | 10.0 kW | 0.4 | The neighborhood anchor |
+Manual and rule-based strategies leave revenue on the table because they do not jointly optimize three interacting decisions:
+1. How much solar generation to commit DA vs. withhold for ID
+2. When to charge/discharge the battery across both markets to exploit price differences
+3. How much battery capacity to withhold from DA to preserve optionality for ID price spikes
 
-![The Distributed Architecture](DISTRIBUTED.png)
+**Baseline to beat:** sell 100% of forecast solar at the DA spot price, no battery optimization.
 
 ---
 
-## 3. Core Methodology
+## Solution Architecture
 
-### **The Negotiator (ADMM Aggregator)**
-Unlike centralized control systems, the Negotiator uses the **Alternating Direction Method of Multipliers (ADMM)**.
-- **Privacy First**: The central aggregator never sees private battery levels or household schedules.
-- **Iterative Consensus**: It issues "Shadow Prices" ($\lambda$) based on the neighborhood's current imbalance. Agents adjust their behavior until a perfect system balance is reached.
+### Stage 1 — Day-Ahead Stochastic LP (`src/optimization_da.py`)
+Runs once the night before. Uses 10 scenarios for both solar generation and ID prices. Produces `q_DA[t]` for all 24 hours. Non-anticipativity is enforced by construction: `q_DA` has no scenario index.
 
-### **Risk-Aware Agent Optimization (CVaR)**
-Each agent manages market uncertainty through **Conditional Value at Risk (CVaR)**.
-- **Objective**: $\max \quad (1-\beta) \mathbb{E}[\text{Profit}] + \beta \text{CVaR}_{\alpha}$
-- **$\beta$ (The Tuning Knob)**: Allows residents to choose their comfort level between aggressive profit-seeking (Baker) and conservative safety (Family).
+### Stage 2 — Rolling Intrinsic ID Correction (`src/optimization_id.py`)
+Deterministic LP that re-solves hourly during delivery using realized information. Locks in hour `h` decisions and advances to `h+1`.
 
----
-
-## 4. Technical Architecture
-The repository follows a modular optimization pipeline:
-
-* `src/optimization.py`: Local agent models (Battery physics + CVaR + ADMM proximal terms).
-* `src/aggregator.py`: The master problem that calculates the neighborhood's coordination signal.
-* `src/coordination.py`: The main orchestrator that manages the iterative "Negotiation" loop.
-* `src/postprocessing.py`: Generates  visuals for results analysis.
+### Backtesting (`src/backtesting.py`)
+Day-by-day loop over real ENTSO-E DE_LU price data (2024-Q1). Computes revenue under the optimized strategy and the naive baseline.
 
 ---
 
-## 5. Performance & Results
-The framework achieves a state of mathematical harmony that ensures zero impact on the external grid:
-* **Precision**: Reached a system mismatch norm of **$2.17 \times 10^{-6}$**.
-* **Stability**: Converged from a chaotic 44 kW imbalance to a perfectly flat line within 100 iterations.
-* **Synergy**: Effectively "shaves" the evening peak by using the Baker’s solar surplus to charge the School's anchor battery.
+## Asset Parameters
 
+| Parameter | Value |
+|---|---|
+| Solar capacity | 50 kW |
+| Battery capacity | 100 kWh |
+| Battery power | 50 kW |
+| Round-trip efficiency | 90% (each side) |
+| Degradation cost | €0.08/kWh cycled |
+| Risk weight λ | 0.30 |
+| CVaR confidence α | 95% |
+| Imbalance penalty | 1.20× DA price |
 
+---
+
+## How to Run
+
+```bash
+# 1. Install dependencies
+pip install -r requirements.txt
+
+# 2. Set your ENTSO-E API key
+cp .env.example .env
+# Edit .env and add your key
+
+# 3. Run the full pipeline
+python main.py
+```
+
+Results are written to `results/`.
 
 ---
 
-## 6. How to Run
-1.  **Initialize Parameters**: Ensure the persona profiles in `coordination.py` match your neighborhood scenario.
-2.  **Run Negotiation**: 
-    ```bash
-    python src/coordination.py
-    ```
-3.  **Generate Visuals**:
-    ```bash
-    python src/postprocessing.py
-    ```
-    * `vpp_before_after.png`: Visual proof of peak reduction.
-    * `vpp_flow_heatmap.png`: The "Handshake" between solar supply and battery demand.
-    * `vpp_fuel_gauge.png`: Real-time monitoring of battery State of Charge (SoC).
+## File Structure
+
+```
+src/
+├── data_fetcher.py          # ENTSO-E DA price fetcher
+├── price_paths.py           # ID price scenario generator
+├── generation_scenarios.py  # Solar generation scenario generator
+├── optimization_da.py       # Stage 1: two-stage stochastic LP
+├── optimization_id.py       # Stage 2: rolling intrinsic LP
+├── backtesting.py           # Day-by-day backtest loop
+└── postprocessing.py        # Result plots
+
+data/raw/entsoe_prices.csv   # Fetched ENTSO-E DA prices
+results/backtest_results.csv # Per-day revenue comparison
+```
 
 ---
+
+> The original Risk-Aware ALADIN (ADMM-based VPP coordination) project is archived in `aladin/`.

@@ -1,12 +1,33 @@
+# Environment
+.env
+.venv/
+env/
 .gamspy_venv/
+
+# Python
 __pycache__/
+*.pyc
+*.pyo
+
+# GAMS solver artifacts
 *.gdx
 *.log
 *.lst
 *.gams
-.venv/
-env/
-*.png
-*.jpg
-*.pdf
-*.docx
+
+# Data (fetched at runtime, not committed)
+data/raw/*.csv
+data/processed/*.csv
+
+# Results (generated at runtime)
+results/*.csv
+results/*.pdf
+results/*.png
+
+# Keep placeholder files
+!results/.gitkeep
+!data/processed/.gitkeep
+
+# Archive / submission packages (large binaries)
+aladin/*.rar
+aladin/*.zip
