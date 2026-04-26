@@ -25,10 +25,10 @@ SOLAR_CAPACITY_KW = 50.0
 BATTERY_CAPACITY_KWH = 100.0
 BATTERY_POWER_KW = 50.0
 ETA = 0.90  # charge and discharge efficiency
-C_DEG = 0.08  # EUR/kWh degradation cost
+C_DEG = 0.03  # EUR/kWh degradation cost
 SOC_MIN_FRAC = 0.05
 SOC_INIT_FRAC = 0.50
-LAMBDA_RISK = 0.30  # 0 = risk-neutral, 1 = pure CVaR
+LAMBDA_RISK = 0.05  # 0 = risk-neutral, 1 = pure CVaR
 ALPHA_CONF = 0.95  # CVaR confidence level
 PENALTY_FACTOR = 1.20  # imbalance price = DA price * 1.20
 
@@ -82,11 +82,6 @@ def solve_DA_stage(
 
     p_DA_rec = pd.DataFrame({"t": time_labels, "value": p_DA.values})
     prob_rec = pd.DataFrame({"s": scenario_labels, "value": [prob_val] * num_scenarios})
-    # Per-hour mean generation across scenarios — upper bound for q_DA.
-    # This reserves the battery entirely for ID arbitrage (charge low, discharge high).
-    # Without this, the DA optimizer commits battery at nighttime, the ID stage can't
-    # do profitable arbitrage, and round-trip efficiency losses make the strategy negative.
-    gen_mean_rec = pd.DataFrame({"t": time_labels, "value": gen.mean(axis=1).values})
 
     # ---- GAMSPy model ---------------------------------------------------------
     try:
@@ -108,7 +103,6 @@ def solve_DA_stage(
         gen_par = Parameter(m, name="gen_par", domain=[s, t], records=gen_long)
         p_id_par = Parameter(m, name="p_id_par", domain=[s, t], records=p_id_long)
         prob = Parameter(m, name="prob", domain=[s], records=prob_rec)
-        gen_mean_par = Parameter(m, name="gen_mean_par", domain=[t], records=gen_mean_rec)
 
         # Variables
         # q_DA: [t] only — non-anticipativity enforced by construction
@@ -125,12 +119,7 @@ def solve_DA_stage(
 
         # Variable bounds
         q_DA.lo[t] = 0.0
-        # q_DA bounded above by mean scenario generation per hour.
-        # This prevents committing battery power in DA. The battery is
-        # reserved entirely for ID arbitrage (charge at trough, discharge at peak).
-        # Without this bound, DA commits battery at nighttime; the ID stage can't
-        # then do profitable arbitrage and round-trip losses make the strategy negative.
-        q_DA.up[t] = gen_mean_par[t]
+        q_DA.up[t] = SOLAR_CAPACITY_KW + BATTERY_POWER_KW
         q_ID.lo[s, t] = -BATTERY_POWER_KW  # can buy back up to 50 kW
         q_ID.up[s, t] = SOLAR_CAPACITY_KW + BATTERY_POWER_KW
         p_ch.up[s, t] = BATTERY_POWER_KW

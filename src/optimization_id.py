@@ -29,7 +29,7 @@ BATTERY_CAPACITY_KWH = 100.0
 BATTERY_POWER_KW = 50.0
 SOLAR_CAPACITY_KW = 50.0
 ETA = 0.90           # round-trip efficiency applied on both charge and discharge
-C_DEG = 0.08         # EUR/kWh degradation cost per kWh cycled
+C_DEG = 0.03         # EUR/kWh degradation cost per kWh cycled
 SOC_MIN_FRAC = 0.05
 SOC_INIT_FRAC = 0.50
 

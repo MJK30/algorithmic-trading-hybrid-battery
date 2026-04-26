@@ -33,12 +33,12 @@ SOLAR_CAPACITY_KW    = 50.0
 BATTERY_CAPACITY_KWH = 100.0
 BATTERY_POWER_KW     = 50.0
 ETA                  = 0.90
-C_DEG                = 0.08   # EUR/kWh degradation cost
+C_DEG                = 0.03   # EUR/kWh degradation cost
 SOC_MIN_FRAC         = 0.05
 SOC_INIT_FRAC        = 0.50
 PENALTY_FACTOR       = 1.20
 NUM_SCENARIOS        = 10
-ID_VOLATILITY        = 0.20   # sigma as fraction of mean DA price for ID noise
+ID_VOLATILITY        = 0.10   # sigma as fraction of mean DA price for ID noise
 
 SOC_INIT_KWH = BATTERY_CAPACITY_KWH * SOC_INIT_FRAC   # 50.0 kWh
 SOC_MIN_KWH  = BATTERY_CAPACITY_KWH * SOC_MIN_FRAC    # 5.0 kWh
