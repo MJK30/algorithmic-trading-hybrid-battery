@@ -76,34 +76,20 @@ def _extract_day(df: pd.DataFrame, date: pd.Timestamp, value_col: str) -> pd.Ser
     return pd.Series(day_df.values, index=[f"t{h}" for h in range(24)])
 
 
-def _sample_realized(scenario_df: pd.DataFrame, rng: np.random.Generator) -> np.ndarray:
-    """
-    Sample one realized path from the 10 scenario columns (one per hour).
-
-    For each hour t, pick one of the num_scenarios values uniformly at random.
-    This avoids drawing from a fitted distribution — we sample the discrete
-    set of representative paths produced by KMeans, which respects physical bounds.
-    """
-    n_scenarios = scenario_df.shape[1]
-    choices = rng.integers(0, n_scenarios, size=24)  # one scenario index per hour
-    values = np.array([
-        scenario_df.iloc[h, choices[h]] for h in range(24)
-    ])
-    return values
 
 
 def run_backtest(
     prices_path: str = "data/raw/entsoe_prices.csv",
     solar_path: str  = "data/raw/solar_generation.csv",
     output_path: str = "results/backtest_results.csv",
-    seed: int = 42,
     verbose: bool = True,
 ) -> pd.DataFrame:
     """
     Run the full two-stage backtest and return the per-day results DataFrame.
     Also writes the CSV to `output_path`.
+
+    Evaluated against actual realized ENTSO-E solar generation from `solar_path`.
     """
-    rng = np.random.default_rng(seed)
     os.makedirs("results", exist_ok=True)
 
     price_df = _load_prices(prices_path)
@@ -162,6 +148,9 @@ def run_backtest(
         revenue_naive = float(sum(
             gen_forecast_mean[f"t{h}"] * p_DA[f"t{h}"] for h in range(24)
         ))
+        # Penalized naive baseline: same, but also faces actual shortfall penalty.
+        # Computed after we extract actual generation.
+        revenue_naive_penalized = revenue_naive  # will update after extraction
 
         if not da_stage_solved:
             if verbose:
@@ -189,15 +178,18 @@ def run_backtest(
         # deferral problem: re-solving at each hour causes the LP to always
         # defer charging to "the next cheaper hour," until the final-SOC
         # constraint forces expensive last-minute recharge.
-        # Generation: sample from scenarios (captures day-to-day solar variability)
-        gen_realized_path = _sample_realized(gen_scenarios, rng)  # kW, [24]
+        # Generation: use actual ENTSO-E solar from historical data
+        gen_realized_path = _extract_day(solar_df, date, "solar_kw").values  # kW, [24]
         # ID prices: use actual DA prices as realized ID prices.
         # We only have ENTSO-E DA price data; no historical intraday prices.
         # DA-ID correlation in DE_LU market is ~0.95, so this is a sound assumption.
-        # Using 20% iid noise (from generate_market_scenarios) as realized prices
-        # would introduce variance larger than the price spread on flat days,
-        # reversing the arbitrage direction and giving meaningless backtest results.
         id_realized_path = np.array([float(p_DA[f"t{h}"]) for h in range(24)])
+
+        # Now compute penalized naive (needs actual generation)
+        revenue_naive_penalized = revenue_naive
+        for h in range(24):
+            naive_shortfall_h = max(0.0, gen_forecast_mean[f"t{h}"] - gen_realized_path[h])
+            revenue_naive_penalized -= PENALTY_FACTOR * naive_shortfall_h * float(p_DA[f"t{h}"])
 
         day_plan = solve_ID_day_plan(
             soc_current=SOC_INIT_KWH,
@@ -249,14 +241,20 @@ def run_backtest(
             (revenue_optimized - revenue_naive) / abs(revenue_naive) * 100.0
             if revenue_naive != 0.0 else 0.0
         )
+        improvement_pct_penalized = (
+            (revenue_optimized - revenue_naive_penalized) / abs(revenue_naive_penalized) * 100.0
+            if revenue_naive_penalized != 0.0 else 0.0
+        )
 
         row = {
-            "date":               date.date(),
-            "revenue_optimized":  revenue_optimized,
-            "revenue_naive":      revenue_naive,
-            "improvement_pct":    improvement_pct,
-            "da_stage_solved":    da_stage_solved,
-            "num_id_failures":    num_id_failures,
+            "date":                      date.date(),
+            "revenue_optimized":         revenue_optimized,
+            "revenue_naive":             revenue_naive,
+            "revenue_naive_penalized":   revenue_naive_penalized,
+            "improvement_pct":           improvement_pct,
+            "improvement_pct_penalized": improvement_pct_penalized,
+            "da_stage_solved":           da_stage_solved,
+            "num_id_failures":           num_id_failures,
         }
         for h in range(24):
             row[f"q_DA_h{h}"] = float(q_DA[f"t{h}"])
@@ -269,8 +267,8 @@ def run_backtest(
             print(
                 f"  {date.date()}  rev_opt={revenue_optimized:8.2f}"
                 f"  rev_naive={revenue_naive:8.2f}"
-                f"  improvement={improvement_pct:+6.2f}%"
-                f"  id_failures={num_id_failures}"
+                f"  rev_naive_pen={revenue_naive_penalized:8.2f}"
+                f"  imp%={improvement_pct:+6.2f}%  imp_pen%={improvement_pct_penalized:+6.2f}%"
             )
 
     results_df = pd.DataFrame(records)
@@ -278,18 +276,23 @@ def run_backtest(
 
     # Summary
     if len(results_df) > 0:
-        total_opt   = results_df["revenue_optimized"].sum()
-        total_naive = results_df["revenue_naive"].sum()
-        total_improvement = (total_opt - total_naive) / abs(total_naive) * 100.0
+        total_opt       = results_df["revenue_optimized"].sum()
+        total_naive     = results_df["revenue_naive"].sum()
+        total_naive_pen = results_df["revenue_naive_penalized"].sum()
+        total_improvement     = (total_opt - total_naive) / abs(total_naive) * 100.0
+        total_improvement_pen = (total_opt - total_naive_pen) / abs(total_naive_pen) * 100.0
         if verbose:
             print("-" * 70)
             print(f"Days backtested     : {len(results_df)}")
             print(f"Total rev optimized : {total_opt:.2f}")
             print(f"Total rev naive     : {total_naive:.2f}")
+            print(f"Total rev naive (penalized): {total_naive_pen:.2f}")
             print(f"Total improvement   : {total_improvement:+.2f}%")
+            print(f"Total improvement (penalized): {total_improvement_pen:+.2f}%")
             print(f"Results saved to    : {output_path}")
     else:
         total_improvement = 0.0
+        total_improvement_pen = 0.0
         if verbose:
             print("No days were backtested.")
 

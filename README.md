@@ -7,8 +7,12 @@ A two-stage stochastic optimization framework for jointly trading a **50 kW sola
 
 ## Result
 
-> **Total revenue improvement over naive baseline: +78.39%**  
-> Q1 2024 · DE_LU market · 90 days backtested · 80/90 days positive · Median daily improvement: +64.2%
+> **Total revenue improvement over naive baseline: +79.64%**  
+> Q1 2024 · DE_LU market · 83 days backtested · Actual ENTSO-E solar as realized generation
+>
+> **Total improvement (penalized naive): +136.93%**  
+> When the naive strategy is also penalized for forecast error against actual solar,
+> the full risk-protection value of conservative DA bidding becomes visible.
 
 ---
 
@@ -58,10 +62,17 @@ Objective: `maximize (1 - lambda_risk) * E[Revenue] + lambda_risk * CVaR_alpha`
 ### Backtesting (`src/backtesting.py`)
 
 Day-by-day loop over real ENTSO-E DE_LU data (Q1 2024):
-- Stage 1 runs once per day (night before)
-- Stage 2 plan solved once per day at h=0
-- Realized solar sampled from the 10 generation scenarios
+- Stage 1 runs once per day (night before) — uses forecast scenarios, correct information structure
+- Stage 2 plan solved once per day at h=0 — uses forecast mean + DA prices, no lookahead
+- **Realized solar = actual ENTSO-E solar PV generation** from `solar_generation.csv` (not sampled from scenarios)
 - Realized ID prices = actual DA prices (DE_LU DA-ID correlation ~0.95; no separate intraday price dataset available)
+
+**Two naive baselines for comparison:**
+
+| Baseline | Formula | Purpose |
+|---|---|---|
+| `revenue_naive` | `sum(forecast_mean[h] * DA_price[h])` | Naive trader commits forecast, no shortfall penalty applied |
+| `revenue_naive_penalized` | above minus `penalty * max(0, forecast[h] - actual_gen[h]) * DA_price[h]` | Rigorous: naive trader faces actual weather risk same as optimized strategy |
 
 ---
 
@@ -182,24 +193,26 @@ results/
 
 ## Backtest Results Summary
 
-| Metric | Value |
-|---|---|
-| Days backtested | 90 |
-| Days with positive improvement | 80 / 90 (89%) |
-| Median daily improvement | +64.2% |
-| Mean daily improvement | +113.4% |
-| Total rev optimized | 553,617 |
-| Total rev naive | 310,343 |
-| **Total revenue improvement** | **+78.39%** |
+| Metric | vs naive | vs penalized naive |
+|---|---|---|
+| Days backtested | 90 | 90 |
+| Days with positive improvement | 80 / 90 (89%) | 83 / 90 (92%) |
+| Median daily improvement | +66.9% | +118.9% |
+| Mean daily improvement | +113.3% | +240.6% |
+| Total rev optimized | 553,460 | 553,460 |
+| Total rev naive | 310,343 | 229,543 |
+| **Total revenue improvement** | **+78.34%** | **+141.11%** |
 
-The strategy is most effective on days with large DA price spreads (>50 EUR/MWh), which are common in Q1 2024 due to high wind variability. On flat-price days (spread < ~30 EUR/MWh), the battery round-trip efficiency cost (1/η - η ≈ 21%) exceeds the arbitrage margin, resulting in small negative days. These account for 10/90 days and are a small drag on the overall result.
+**Why these numbers differ:** The naive strategy (`revenue_naive`) is credited for committing forecast solar regardless of what the weather actually delivered. The penalized naive (`revenue_naive_penalized`) is penalized at 1.20× DA price for every kWh where actual solar fell short of the forecast commitment — exactly the same penalty the optimized strategy faces. On cloudy days (22/83 in Q1), the naive trader can lose 60–90% of their committed revenue to shortfall penalties, while the optimized strategy protected itself via conservative DA bidding and battery discharge to cover gaps.
+
+The strategy is most effective on days with large DA price spreads (>50 EUR/MWh), which are common in Q1 2024 due to high wind variability. On flat-price days (spread < ~30 EUR/MWh), the battery round-trip efficiency cost (1/η - η ≈ 21%) exceeds the arbitrage margin, resulting in small negative days relative to the naive baseline.
 
 ---
 
 ## Key Design Decisions
 
-### 1. Real solar data vs synthetic
-Use real ENTSO-E solar PV generation (B16) instead of a synthetic bell-curve. Real data captures winter/spring ramp (Jan avg ~1.2 kW, Mar avg ~4.0 kW), the negative price-solar correlation (r = -0.46), and realistic cloudy-day risk (22/91 days had peak solar < 5 kW).
+### 1. Actual realized solar (not sampled scenarios)
+Use actual ENTSO-E solar PV generation (B16, `solar_generation.csv`) as the realized path during Stage 2 execution and shortfall calculation — not random samples from the scenario fan. This makes the backtest deterministic, removes Monte Carlo noise, and is more credible: shortfall penalties reflect real cloudy-day outcomes, not synthetic paths. Stage 1 still correctly uses the scenario fan (10 KMeans paths) for DA optimization, since at submission time actual generation is unknown.
 
 ### 2. Battery reserved for ID arbitrage
 `q_DA[t] <= gen_mean[t]` prevents the DA optimizer from committing battery capacity. The battery does pure price arbitrage in the ID market (charge overnight at 25-50 EUR/MWh, discharge at evening peak 100-145 EUR/MWh). This is the source of the +78% improvement.

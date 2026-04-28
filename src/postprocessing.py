@@ -67,40 +67,56 @@ def _save(fig, name: str) -> None:
 # =============================================================================
 def plot_cumulative_revenue(df: pd.DataFrame) -> None:
     """
-    Two lines (optimized vs naive) with shaded gap.
-    The widening gap is the visible value of the strategy.
+    Three lines: optimized strategy, naive baseline (no shortfall penalty),
+    and penalized naive baseline (faces actual shortfall when solar < forecast).
+    The gap between optimized and penalized naive is the full risk-adjusted value.
     """
-    cum_opt   = df["revenue_optimized"].cumsum()
-    cum_naive = df["revenue_naive"].cumsum()
-    dates     = pd.to_datetime(df["date"])
+    cum_opt       = df["revenue_optimized"].cumsum()
+    cum_naive     = df["revenue_naive"].cumsum()
+    # Drop NaN (DA-failed days have no penalized naive)
+    cum_naive_pen = df["revenue_naive_penalized"].fillna(df["revenue_naive"]).cumsum()
+    dates         = pd.to_datetime(df["date"])
 
-    total_imp = (cum_opt.iloc[-1] - cum_naive.iloc[-1]) / cum_naive.iloc[-1] * 100
+    total_imp     = (cum_opt.iloc[-1] - cum_naive.iloc[-1])     / abs(cum_naive.iloc[-1])     * 100
+    total_imp_pen = (cum_opt.iloc[-1] - cum_naive_pen.iloc[-1]) / abs(cum_naive_pen.iloc[-1]) * 100
 
     fig, ax = plt.subplots(figsize=(12, 5))
 
-    ax.fill_between(dates, cum_naive, cum_opt, color=SHADE, alpha=0.7, label="Arbitrage gain")
-    ax.plot(dates, cum_opt,   color=BLUE, linewidth=2.5, label="Two-stage strategy")
-    ax.plot(dates, cum_naive, color=GREY, linewidth=1.8, linestyle="--", label="Naive baseline")
+    ax.fill_between(dates, cum_naive_pen, cum_opt, color=SHADE, alpha=0.55,
+                    label="Full arbitrage + risk-protection gain")
+    ax.fill_between(dates, cum_naive, cum_naive_pen, color="#FFCCBC", alpha=0.55,
+                    label="Shortfall-penalty advantage (conservative DA bidding)")
+    ax.plot(dates, cum_opt,       color=BLUE,  linewidth=2.5, label="Two-stage strategy (actual solar)")
+    ax.plot(dates, cum_naive,     color=GREY,  linewidth=1.8, linestyle="--",
+            label="Naive baseline (no shortfall penalty)")
+    ax.plot(dates, cum_naive_pen, color=RED,   linewidth=1.6, linestyle=":",
+            label="Naive baseline (penalized — actual shortfall applied)")
 
-    # Annotate the final gap
     x_end = dates.iloc[-1]
     ax.annotate(
-        f"+{total_imp:.1f}% total",
+        f"+{total_imp:.1f}% vs naive",
         xy=(x_end, (cum_opt.iloc[-1] + cum_naive.iloc[-1]) / 2),
-        xytext=(-80, 0),
-        textcoords="offset points",
-        fontsize=ANNOT_FS + 2,
-        fontweight="bold",
-        color=BLUE,
+        xytext=(-110, 8), textcoords="offset points",
+        fontsize=ANNOT_FS, fontweight="bold", color=GREY,
+        arrowprops=dict(arrowstyle="->", color=GREY, lw=1.2),
+    )
+    ax.annotate(
+        f"+{total_imp_pen:.1f}% vs penalized",
+        xy=(x_end, (cum_opt.iloc[-1] + cum_naive_pen.iloc[-1]) / 2),
+        xytext=(-130, -18), textcoords="offset points",
+        fontsize=ANNOT_FS, fontweight="bold", color=BLUE,
         arrowprops=dict(arrowstyle="->", color=BLUE, lw=1.5),
     )
 
-    ax.set_title("Cumulative Revenue: Two-Stage Strategy vs Naive Baseline",
-                 fontsize=TITLE_FS, fontweight="bold", pad=14)
+    ax.set_title(
+        "Cumulative Revenue: Two-Stage Strategy vs Naive Baselines\n"
+        "(Actual ENTSO-E solar used as realized generation; DA prices as realized ID prices)",
+        fontsize=TITLE_FS, fontweight="bold", pad=14,
+    )
     ax.set_xlabel("Date (Q1 2024)", fontsize=LABEL_FS)
-    ax.set_ylabel("Cumulative Revenue [kW x EUR/MWh]", fontsize=LABEL_FS)
+    ax.set_ylabel("Cumulative Revenue [kW · EUR/MWh]", fontsize=LABEL_FS)
     ax.tick_params(labelsize=TICK_FS)
-    ax.legend(fontsize=LABEL_FS, loc="upper left")
+    ax.legend(fontsize=LABEL_FS - 1, loc="upper left")
     ax.yaxis.set_major_formatter(mticker.FuncFormatter(lambda x, _: f"{x/1e3:.0f}k"))
 
     fig.tight_layout()
@@ -112,47 +128,62 @@ def plot_cumulative_revenue(df: pd.DataFrame) -> None:
 # =============================================================================
 def plot_daily_improvement(df: pd.DataFrame) -> None:
     """
-    Green/red bar chart of per-day improvement %.
-    80/90 positive days at a glance.
+    Bars: per-day improvement % vs naive baseline (no shortfall penalty).
+    Dashed line: improvement % vs penalized naive (rigorous comparison).
+    A day that is red on bars but above zero on the line means the naive strategy
+    committed more than it could deliver — the optimized strategy won even on that day
+    when shortfall penalties are correctly applied to both.
     """
-    dates  = pd.to_datetime(df["date"])
-    values = df["improvement_pct"].values
-    colors = [GREEN if v >= 0 else RED for v in values]
+    dates   = pd.to_datetime(df["date"])
+    values  = df["improvement_pct"].values
+    colors  = [GREEN if v >= 0 else RED for v in values]
+    pen_values = df["improvement_pct_penalized"].values  # may contain NaN
 
-    n_pos = (values > 0).sum()
-    median = np.median(values)
+    n_pos        = int((values > 0).sum())
+    n_total      = len(df)
+    n_pos_pen    = int((pen_values > 0).sum())
+    median       = float(np.nanmedian(values))
+    median_pen   = float(np.nanmedian(pen_values))
 
     fig, ax = plt.subplots(figsize=(14, 5))
 
-    ax.bar(dates, values, color=colors, width=0.85, alpha=0.85)
-    ax.axhline(0,      color="black",  linewidth=0.9, linestyle="-")
-    ax.axhline(median, color=BLUE,     linewidth=1.4, linestyle=":",
-               label=f"Median = +{median:.0f}%")
+    ax.bar(dates, values, color=colors, width=0.85, alpha=0.75,
+           label="vs naive (no shortfall penalty on naive)")
+    ax.plot(dates, pen_values, color=BLUE, linewidth=1.4, linestyle="--", marker=".",
+            markersize=3, label=f"vs penalized naive (actual shortfall applied, median +{median_pen:.0f}%)")
+    ax.axhline(0,      color="black", linewidth=0.9, linestyle="-")
+    ax.axhline(median, color=GREY,    linewidth=1.2, linestyle=":",
+               label=f"Median (vs naive) = +{median:.0f}%")
 
-    # Annotation box
     ax.text(
-        0.02, 0.94,
-        f"{n_pos}/90 days positive",
+        0.01, 0.97,
+        f"vs naive:     {n_pos}/{n_total} days positive\n"
+        f"vs penalized: {n_pos_pen}/{n_total} days positive",
         transform=ax.transAxes,
-        fontsize=ANNOT_FS, fontweight="bold", color=GREEN,
+        fontsize=ANNOT_FS - 1, fontweight="bold", color=GREEN,
         verticalalignment="top",
         bbox=dict(boxstyle="round,pad=0.35", facecolor="white", edgecolor=GREEN, alpha=0.9),
     )
 
-    ax.set_title("Daily Revenue Improvement over Naive Baseline  (Q1 2024)",
-                 fontsize=TITLE_FS, fontweight="bold", pad=14)
+    ax.set_title(
+        "Daily Revenue Improvement over Naive Baseline  (Q1 2024)\n"
+        "Bars: vs naive (no penalty on naive) · Line: vs penalized naive (actual weather applied to both)",
+        fontsize=TITLE_FS, fontweight="bold", pad=14,
+    )
     ax.set_xlabel("Date", fontsize=LABEL_FS)
     ax.set_ylabel("Improvement [%]", fontsize=LABEL_FS)
     ax.tick_params(labelsize=TICK_FS)
-    ax.legend(fontsize=LABEL_FS)
     ax.yaxis.set_major_formatter(mticker.FuncFormatter(lambda x, _: f"{x:.0f}%"))
 
     legend_elems = [
-        Patch(facecolor=GREEN, alpha=0.85, label="Positive day"),
-        Patch(facecolor=RED,   alpha=0.85, label="Negative day"),
-        Line2D([0], [0], color=BLUE, lw=1.4, linestyle=":", label=f"Median = +{median:.0f}%"),
+        Patch(facecolor=GREEN, alpha=0.75, label=f"Positive day (vs naive, {n_pos}/{n_total})"),
+        Patch(facecolor=RED,   alpha=0.75, label="Negative day (vs naive)"),
+        Line2D([0], [0], color=BLUE, lw=1.4, linestyle="--",
+               label=f"vs penalized naive (median +{median_pen:.0f}%)"),
+        Line2D([0], [0], color=GREY, lw=1.2, linestyle=":",
+               label=f"Median vs naive = +{median:.0f}%"),
     ]
-    ax.legend(handles=legend_elems, fontsize=LABEL_FS, loc="upper right")
+    ax.legend(handles=legend_elems, fontsize=LABEL_FS - 1, loc="upper right")
 
     fig.tight_layout()
     _save(fig, "daily_improvement.pdf")
@@ -270,41 +301,55 @@ def plot_avg_soc(df: pd.DataFrame) -> None:
 # =============================================================================
 def plot_improvement_distribution(df: pd.DataFrame) -> None:
     """
-    Histogram with KDE. Right-skewed distribution is the signature of a working
-    strategy: many moderate positive days, occasional large wins from price spikes.
+    Two overlaid histograms: improvement vs naive (grey) and vs penalized naive (blue).
+    The shift rightward of the penalized distribution shows that the optimized strategy
+    has a larger true advantage once both sides face actual weather outcomes.
+    Right-skewed shape is the signature of a working strategy: consistent moderate gains
+    with occasional large wins from price spikes or cloudy days that hurt the naive trader.
     """
-    values  = df["improvement_pct"].values
-    # Cap outliers for readability (show full distribution shape)
-    cap     = 400
-    capped  = np.clip(values, -50, cap)
-    n_pos   = (values > 0).sum()
-    median  = np.median(values)
-    mean    = np.mean(values)
-
-    fig, ax = plt.subplots(figsize=(10, 5))
-
-    # Histogram
-    ax.hist(capped, bins=30, color=BLUE, alpha=0.65, edgecolor="white", linewidth=0.5)
-
-    # KDE
     from scipy.stats import gaussian_kde
-    kde = gaussian_kde(capped, bw_method=0.3)
+
+    values     = df["improvement_pct"].values
+    pen_values = df["improvement_pct_penalized"].dropna().values
+
+    cap    = 400
+    c1     = np.clip(values, -50, cap)
+    c2     = np.clip(pen_values, -50, cap)
+
+    n_total    = len(df)
+    n_pos      = int((values > 0).sum())
+    n_pos_pen  = int((pen_values > 0).sum())
+    median1    = float(np.nanmedian(values))
+    median2    = float(np.nanmedian(pen_values))
+    mean1      = float(np.nanmean(values))
+    mean2      = float(np.nanmean(pen_values))
+
+    fig, ax = plt.subplots(figsize=(11, 5))
+
+    ax.hist(c1, bins=28, color=GREY,  alpha=0.55, edgecolor="white", linewidth=0.5,
+            label="vs naive (no shortfall penalty on naive)")
+    ax.hist(c2, bins=28, color=BLUE,  alpha=0.55, edgecolor="white", linewidth=0.5,
+            label="vs penalized naive (actual weather applied to both)")
+
     x_grid = np.linspace(-50, cap, 300)
-    kde_vals = kde(x_grid) * len(values) * (cap + 50) / 30
-    ax.plot(x_grid, kde_vals, color=BLUE, linewidth=2.0)
+    for vals, color in [(c1, GREY), (c2, BLUE)]:
+        if len(vals) > 2:
+            kde = gaussian_kde(vals, bw_method=0.3)
+            scale = len(vals) * (cap + 50) / 28
+            ax.plot(x_grid, kde(x_grid) * scale, color=color, linewidth=2.0)
 
-    ax.axvline(0,      color="black", linewidth=1.2, linestyle="-",  label="Break-even (0%)")
-    ax.axvline(median, color=GREEN,   linewidth=1.8, linestyle="--", label=f"Median = +{median:.0f}%")
-    ax.axvline(mean,   color=AMBER,   linewidth=1.8, linestyle=":",  label=f"Mean = +{mean:.0f}%")
+    ax.axvline(0,       color="black", linewidth=1.2, linestyle="-",  label="Break-even (0%)")
+    ax.axvline(median1, color=GREY,    linewidth=1.6, linestyle="--", label=f"Median vs naive = +{median1:.0f}%")
+    ax.axvline(median2, color=BLUE,    linewidth=1.6, linestyle="--", label=f"Median vs penalized = +{median2:.0f}%")
 
-    # Annotation
     ax.text(
-        0.97, 0.94,
-        f"{n_pos}/90 days positive\n(89% win rate)",
+        0.97, 0.97,
+        f"vs naive:     {n_pos}/{n_total} days positive  (mean +{mean1:.0f}%)\n"
+        f"vs penalized: {n_pos_pen}/{n_total} days positive  (mean +{mean2:.0f}%)",
         transform=ax.transAxes,
-        fontsize=ANNOT_FS, fontweight="bold", color=GREEN,
+        fontsize=ANNOT_FS - 1, fontweight="bold",
         ha="right", va="top",
-        bbox=dict(boxstyle="round,pad=0.35", facecolor="white", edgecolor=GREEN, alpha=0.9),
+        bbox=dict(boxstyle="round,pad=0.35", facecolor="white", edgecolor=BLUE, alpha=0.9),
     )
     if values.max() > cap:
         ax.text(cap * 0.95, 1.5,
@@ -312,14 +357,14 @@ def plot_improvement_distribution(df: pd.DataFrame) -> None:
                 fontsize=ANNOT_FS - 2, color=GREY, ha="right")
 
     ax.set_title(
-        "Distribution of Daily Revenue Improvement over Naive Baseline\n"
-        "Right-skewed: moderate consistent gains with occasional large price-spike wins",
+        "Distribution of Daily Revenue Improvement  (Q1 2024)\n"
+        "Grey = vs naive baseline · Blue = vs penalized naive · Right-skew = consistent strategy",
         fontsize=TITLE_FS, fontweight="bold", pad=14,
     )
     ax.set_xlabel("Daily Improvement [%]", fontsize=LABEL_FS)
     ax.set_ylabel("Number of Days", fontsize=LABEL_FS)
     ax.tick_params(labelsize=TICK_FS)
-    ax.legend(fontsize=LABEL_FS)
+    ax.legend(fontsize=LABEL_FS - 1)
 
     fig.tight_layout()
     _save(fig, "improvement_distribution.pdf")
@@ -329,21 +374,39 @@ def plot_improvement_distribution(df: pd.DataFrame) -> None:
 # Summary printout
 # =============================================================================
 def print_summary(df: pd.DataFrame) -> None:
-    total_opt   = df["revenue_optimized"].sum()
-    total_naive = df["revenue_naive"].sum()
-    total_imp   = (total_opt - total_naive) / total_naive * 100
+    total_opt       = df["revenue_optimized"].sum()
+    total_naive     = df["revenue_naive"].sum()
+    total_naive_pen = df["revenue_naive_penalized"].sum()
+    total_imp       = (total_opt - total_naive)     / abs(total_naive)     * 100
+    total_imp_pen   = (total_opt - total_naive_pen) / abs(total_naive_pen) * 100
 
-    print("=" * 60)
+    n_total   = len(df)
+    n_pos     = int((df["improvement_pct"] > 0).sum())
+    n_pos_pen = int((df["improvement_pct_penalized"] > 0).sum())
+
+    print("=" * 65)
     print("BACKTEST SUMMARY  --  Q1 2024  --  DE_LU  --  50 kW / 100 kWh")
-    print("=" * 60)
-    print(f"Days backtested         : {len(df)}")
-    print(f"Days with improvement   : {(df.improvement_pct > 0).sum()} / {len(df)}")
-    print(f"Median daily improvement: {df.improvement_pct.median():+.1f}%")
-    print(f"Mean   daily improvement: {df.improvement_pct.mean():+.1f}%")
-    print(f"Total rev optimized     : {total_opt:,.0f}")
-    print(f"Total rev naive         : {total_naive:,.0f}")
-    print(f"Total revenue improvement over naive baseline: {total_imp:+.2f}%")
-    print("=" * 60)
+    print("Realized solar: actual ENTSO-E PV generation (solar_generation.csv)")
+    print("Realized ID prices: actual DA prices (DA-ID correlation ~0.95)")
+    print("=" * 65)
+    print(f"Days backtested              : {n_total}")
+    print()
+    print("  vs naive baseline (no shortfall penalty on naive):")
+    print(f"    Days with improvement    : {n_pos} / {n_total}  ({n_pos/n_total*100:.0f}%)")
+    print(f"    Median daily improvement : {df['improvement_pct'].median():+.1f}%")
+    print(f"    Mean   daily improvement : {df['improvement_pct'].mean():+.1f}%")
+    print(f"    Total revenue improvement: {total_imp:+.2f}%")
+    print()
+    print("  vs penalized naive (actual shortfall applied to both strategies):")
+    print(f"    Days with improvement    : {n_pos_pen} / {n_total}  ({n_pos_pen/n_total*100:.0f}%)")
+    print(f"    Median daily improvement : {df['improvement_pct_penalized'].median():+.1f}%")
+    print(f"    Mean   daily improvement : {df['improvement_pct_penalized'].mean():+.1f}%")
+    print(f"    Total revenue improvement: {total_imp_pen:+.2f}%")
+    print()
+    print(f"Total rev optimized          : {total_opt:,.0f}")
+    print(f"Total rev naive              : {total_naive:,.0f}")
+    print(f"Total rev naive (penalized)  : {total_naive_pen:,.0f}")
+    print("=" * 65)
 
 
 # =============================================================================

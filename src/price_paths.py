@@ -52,10 +52,13 @@ def generate_market_scenarios(base_price_df, num_scenarios=10, volatility=0.2):
     scenarios = {}
     time_labels = [f"t{i}" for i in range(T)]
     
+    sigma = volatility * np.mean(base_prices)
+    rho = 0.7  # AR(1) persistence — adjacent hours are correlated
     for s in range(num_scenarios):
-        # Create a 'Random Walk' or Gaussian noise around the real price
-        # This simulates potential market fluctuations
-        noise = np.random.normal(0, volatility * np.mean(base_prices), T)
+        noise = np.zeros(T)
+        noise[0] = np.random.normal(0, sigma)
+        for t in range(1, T):
+            noise[t] = rho * noise[t - 1] + np.sqrt(1 - rho ** 2) * sigma * np.random.normal()
         scenarios[f"S{s}"] = base_prices + noise
         
     df_scenarios = pd.DataFrame(scenarios, index=time_labels)

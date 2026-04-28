@@ -310,7 +310,10 @@ def solve_ID_day_plan(
 
         obj_eq = Equation(m, name="obj_eq")
         obj_eq[...] = obj_var == Sum(
-            t, q_ID[t] * p_id_par[t] - C_DEG * (p_ch[t] + p_dis[t])
+            t,
+            q_ID[t] * p_id_par[t]
+            - C_DEG * (p_ch[t] + p_dis[t])
+            - 1.20 * shortfall[t] * p_id_par[t],
         )
 
         model = Model(
