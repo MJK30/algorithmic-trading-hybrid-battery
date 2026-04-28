@@ -1,4 +1,3 @@
-# Berlin Battery Hackathon — Problem 2
 # Algorithmic Trading for Battery and Hybrid Parks
 
 A two-stage stochastic optimization framework for jointly trading a **50 kW solar generator + 100 kWh battery** on the German Day-Ahead (DA) and Intraday (ID) electricity markets.
