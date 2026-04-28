@@ -28,6 +28,12 @@ results/*.png
 !results/.gitkeep
 !data/processed/.gitkeep
 
-# Archive / submission packages (large binaries)
-aladin/*.rar
-aladin/*.zip
+# ALADIN sub-project (published separately at Energy-Negotiator)
+aladin/
+
+# Claude internal files
+.claude/
+claude.md
+
+# EDA plots (generated at runtime)
+results/eda/
